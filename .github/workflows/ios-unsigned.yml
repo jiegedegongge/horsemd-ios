@@ -1,0 +1,85 @@
+name: Build unsigned iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - '.github/workflows/ios-unsigned.yml'
+      - 'ios/**'
+
+concurrency:
+  group: ios-ipa
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: npm ci --no-audit --no-fund
+
+      - name: Build mobile web bundle
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
+        run: npm run build:mobile
+
+      - name: Capacitor sync ios
+        run: npx cap sync ios
+
+      - name: List schemes
+        run: xcodebuild -project ios/App/App.xcodeproj -list
+
+      - name: Build unsigned app
+        run: |
+          set -x
+          cd ios/App
+          COMMON="CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= CODE_SIGN_ENTITLEMENTS= DEVELOPMENT_TEAM= ENABLE_BITCODE=NO"
+          xcodebuild -project App.xcodeproj -scheme App -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" DEVELOPMENT_TEAM="" ENABLE_BITCODE=NO \
+            build 2>&1 | tail -n 400
+          if [ "${PIPESTATUS[0]}" != "0" ]; then
+            echo "::warning::scheme build failed, retrying with -target"
+            xcodebuild -project App.xcodeproj -target App -configuration Release \
+              -sdk iphoneos \
+              -derivedDataPath "$RUNNER_TEMP/dd" \
+              CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+              CODE_SIGN_ENTITLEMENTS="" DEVELOPMENT_TEAM="" ENABLE_BITCODE=NO \
+              build 2>&1 | tail -n 400
+            [ "${PIPESTATUS[0]}" = "0" ] || exit 1
+          fi
+
+      - name: Package IPA
+        run: |
+          APP=$(find "$RUNNER_TEMP/dd/Build/Products/Release-iphoneos" -maxdepth 1 -name "*.app" | head -n 1)
+          echo "found app: $APP"
+          test -n "$APP"
+          mkdir -p "$RUNNER_TEMP/out/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/out/Payload/"
+          cd "$RUNNER_TEMP/out"
+          zip -qry "$GITHUB_WORKSPACE/HorseMD-unsigned.ipa" Payload
+          ls -lh "$GITHUB_WORKSPACE/HorseMD-unsigned.ipa"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: HorseMD-unsigned-ipa
+          path: HorseMD-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
