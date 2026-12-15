@@ -9,7 +9,17 @@ jobs:
     steps:
       - run: echo "ubuntu ok" && uname -a
 
-  mac:
-    runs-on: macos-latest
+  mac15:
+    runs-on: macos-15
     steps:
-      - run: echo "macos ok" && sw_vers && xcodebuild -version
+      - run: echo "mac15 ok" && sw_vers && xcodebuild -version
+
+  macintel:
+    runs-on: macos-15-intel
+    steps:
+      - run: echo "macintel ok" && uname -m && xcodebuild -version
+
+  mac14:
+    runs-on: macos-14
+    steps:
+      - run: echo "mac14 ok" && uname -m && xcodebuild -version
